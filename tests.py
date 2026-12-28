@@ -1103,6 +1103,7 @@ def atomic_suite():
     """
     import pathlib
     import tempfile
+    from concurrent.futures import ThreadPoolExecutor
     from docstore import write_atomic
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -1119,6 +1120,20 @@ def atomic_suite():
             failed = True
         kept = path.read_text(encoding="utf-8") == "второй"
         swept = [f.name for f in pathlib.Path(tmp).iterdir()] == ["meta.json"]
+
+        # Две цепочки газет пересобирают каталог одновременно.
+        body = "строка\n" * 20_000
+
+        def hammer(_):
+            for _ in range(40):
+                write_atomic(path, body)
+
+        try:
+            with ThreadPoolExecutor(4) as pool:
+                list(pool.map(hammer, range(4)))
+            raced = path.read_text(encoding="utf-8") == body
+        except FileNotFoundError:
+            raced = False
     checks = [
         ("новый файл создаётся", created),
         ("старый заменяется целиком", replaced),
@@ -1126,6 +1141,7 @@ def atomic_suite():
         ("сбой записи виден вызывающему", failed),
         ("после сбоя на месте прежний текст", kept),
         ("и обрубок под временным именем убран", swept),
+        ("одновременные записи не мешают друг другу", raced),
     ]
     print("\nатомарная запись:")
     bad = 0
@@ -1462,7 +1478,7 @@ def tess_suite():
             sys.argv = old_argv
         saved = json.loads((d / "quality.json").read_text(encoding="utf-8"))
         saved_ok = (saved["weak"] == [2, 3] and saved["pages"]["1"] == 71.5
-                    and not (d / "quality.json.part").exists())
+                    and not list(d.glob("quality.json*.part")))
 
         tess.recognize = boom
         try:

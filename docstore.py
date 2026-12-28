@@ -16,6 +16,7 @@ import json
 import os
 import pathlib
 import re
+import threading
 import urllib.request
 from datetime import datetime, timezone
 
@@ -53,9 +54,14 @@ def write_atomic(path, text: str) -> None:
     на диске), оставляет пустой или обрубленный `meta.json`, а с ним том
     перестаёт быть томом. Текст пишется рядом под временным именем и
     встаёт на место одним переименованием — оно атомарно.
+
+    Временное имя у каждого процесса и потока своё. С общим
+    `documents.json.part` две цепочки, пересобиравшие каталог разом,
+    уносили файл друг у друга, и вторая падала на переименовании.
     """
     path = pathlib.Path(path)
-    tmp = path.with_name(path.name + ".part")
+    tmp = path.with_name(
+        f"{path.name}.{os.getpid()}-{threading.get_ident()}.part")
     try:
         tmp.write_text(text, encoding="utf-8")
         tmp.replace(path)

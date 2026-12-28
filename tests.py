@@ -610,6 +610,26 @@ def vedomosti_suite():
          rows.get("выпуски", {}).get("выпусков") == 3
          and not rows["выпуски"]["пропущены_номера"]),
     ]
+
+    # Дата «собрано» без изменения данных стоит на месте, иначе CI падает
+    # на коммите, сделанном после местной полуночи.
+    import pathlib
+    import tempfile
+    from catalog import keep_date
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = pathlib.Path(tmp) / "documents.json"
+        fresh = {"собрано": "2026-12-27", "просмотрены": [{"id": "pn0000001"}]}
+        checks.append(("без прежнего каталога дата новая",
+                       keep_date(fresh, saved) == fresh))
+        saved.write_text(json.dumps({**fresh, "собрано": "2026-12-28"},
+                                    ensure_ascii=False), encoding="utf-8")
+        checks += [
+            ("данные те же — дата прежняя",
+             keep_date(fresh, saved)["собрано"] == "2026-12-28"),
+            ("данные другие — дата новая",
+             keep_date({**fresh, "просмотрены": []}, saved)["собрано"]
+             == "2026-12-27"),
+        ]
     for name, ok in checks:
         bad += not ok
         print(f"  [{'ok ' if ok else 'FAIL'}] {name}")

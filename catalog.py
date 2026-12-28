@@ -1237,8 +1237,26 @@ def with_counts(section: dict) -> dict:
     return res
 
 
+def keep_date(out: dict, path=None) -> dict:
+    """Оставить прежнюю дату «собрано», если кроме неё ничего не изменилось.
+
+    CI пересобирает каталог и сверяет его с закоммиченным. Со всегда
+    сегодняшней датой проверка падала без причины: коммит после местной
+    полуночи (в UTC ещё вчера) или прогон на другой день давал
+    расхождение в одной этой строке.
+    """
+    try:
+        old = json.loads((path or DOCUMENTS).read_text(encoding="utf-8"))
+        date = old.pop("собрано")
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return out
+    new = json.loads(json.dumps(out, ensure_ascii=False))
+    new.pop("собрано", None)
+    return {**out, "собрано": date} if new == old else out
+
+
 def write(out: dict) -> str:
-    write_atomic(DOCUMENTS, json.dumps(with_counts(out),
+    write_atomic(DOCUMENTS, json.dumps(keep_date(with_counts(out)),
                                        ensure_ascii=False, indent=2) + "\n")
     return DOCUMENTS.name
 

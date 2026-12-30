@@ -13,6 +13,7 @@
 
 import argparse
 import collections
+import concurrent.futures
 import os
 import subprocess
 import sys
@@ -22,15 +23,21 @@ import _root
 SURNAMES = ("Кармазинъ", "Могучевъ")
 
 
-def union(ident, surname, seeds):
+def run(ident, surname, seed):
+    env = dict(os.environ, PYTHONHASHSEED=str(seed))
+    out = subprocess.run(
+        [sys.executable, str(_root.ROOT / "find.py"), ident, surname,
+         "--loose", "--no-log"],
+        env=env, capture_output=True, text=True).stdout
+    return {line.rstrip() for line in out.splitlines() if line.strip()}
+
+
+def union(ident, surname, seeds, jobs):
     seen = collections.Counter()
-    for seed in range(1, seeds + 1):
-        env = dict(os.environ, PYTHONHASHSEED=str(seed))
-        out = subprocess.run(
-            [sys.executable, str(_root.ROOT / "find.py"), ident, surname,
-             "--loose", "--no-log"],
-            env=env, capture_output=True, text=True).stdout
-        seen.update({line.rstrip() for line in out.splitlines() if line.strip()})
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        for lines in pool.map(lambda seed: run(ident, surname, seed),
+                              range(1, seeds + 1)):
+            seen.update(lines)
     return seen
 
 
@@ -38,12 +45,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("idents", nargs="+")
     ap.add_argument("--seeds", type=int, default=8, help="сколько запусков")
+    ap.add_argument("--jobs", type=int, default=4, help="запусков одновременно")
     ap.add_argument("--surname", action="append", help="вместо обеих фамилий")
     a = ap.parse_args()
     for ident in a.idents:
         for surname in a.surname or SURNAMES:
             print(f"##### {ident} {surname}")
-            for line, n in union(ident, surname, a.seeds).most_common():
+            for line, n in union(ident, surname, a.seeds, a.jobs).most_common():
                 print(f"{n:3} {line}")
 
 

@@ -1,0 +1,40 @@
+name: Архив текстов
+
+# Собирает архив для Releases на стороне GitHub, чтобы не держать его на своей
+# машине. Запуск — тегом с датой:
+#   git tag texts-2026-12-30 && git push origin texts-2026-12-30
+on:
+  push:
+    tags: ["texts-*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+
+      - name: Собрать архив
+        run: python tools/text_release.py "$RUNNER_TEMP/don-ocr.zip"
+
+      - name: Проверить поиск из распакованной копии
+        run: |
+          unzip -q "$RUNNER_TEMP/don-ocr.zip" -d "$RUNNER_TEMP/check"
+          cd "$RUNNER_TEMP/check/don-ocr"
+          python find.py --all Чернышовъ --title приказы --limit 1 --json > hits.json
+          python -c "import json; assert json.load(open('hits.json', encoding='utf-8'))"
+
+      - name: Выложить в Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/don-ocr.zip" --verify-tag \
+            --title "Распознанные тексты донских изданий, ${GITHUB_REF_NAME#texts-}" \
+            --notes "Тексты и поиск по фамилии без сканов. Как искать и как понимать результат — раздел «Как искать свою фамилию» в README внутри архива. Текст распознан машиной и не вычитан: каждое совпадение сверяйте со сканом. Современные издания в архив не входят."

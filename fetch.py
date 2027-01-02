@@ -6,15 +6,20 @@ API вьюера, найденный в его же JS (объект RouteConsta
     /page/{n}/image/{dpi}        -> JPEG целой страницы, без тайлов
     /search/{query}              -> полнотекстовый поиск (пуст, если нет OCR)
 
+Третья библиотека, newspapers.historyrussia.org, устроена иначе: номера
+страниц узла лежат в самой странице (вызов initDocview), а скан отдаёт
+/pages/{номер}/zooms/{масштаб} — см. `node_info`.
+
 Складывает в <идентификатор>/scans/ и записывает meta.json.
 Возобновляемо: уже лежащие файлы пропускаются.
 """
 
-import argparse, http.client, json, os, pathlib, socket, sys, threading, time
+import argparse, http.client, io, json, os, pathlib, re, socket, sys, threading, time
 import urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from docstore import UA, doc_base, doc_id, doc_dir, fetch_title, load_meta, save_meta
+from docstore import (LIBRARIES, NODE_URL, UA, doc_base, doc_dir, doc_id,
+                      fetch_title, load_meta, save_meta, view_url)
 
 
 def parse_pages(spec: str):
@@ -117,6 +122,42 @@ def get(url, referer, retries=5, timeout=TIMEOUT, deadline=2 * TIMEOUT):
             conn.close()
 
 
+# Самый крупный скан historyrussia.org — около 2000 точек в ширину, а та
+# же газета в ДГПБ — 3500. Ленты и колонки (rescue.py, stripes.py) нарезаны
+# в точках под ДГПБ, и на мелком скане в ленту попадало бы вдвое больше
+# строк. Поэтому скан увеличивается вдвое ещё при скачивании.
+NODE_SCALE = 2
+NODE_DPI = 130                  # так записано в самих файлах сайта
+
+
+def node_info(html: str) -> dict:
+    """Страницы узла historyrussia.org: их номера и самый крупный масштаб."""
+    m = re.search(r"initDocview\(\s*", html)
+    if not m:
+        raise SystemExit("на странице выпуска нет просмотрщика (initDocview)")
+    data = json.JSONDecoder().raw_decode(html, m.end())[0]
+    return {"page_ids": [p["id"] for p in data["pages"]],
+            "zoom": len(data["zooms"]) - 1}
+
+
+def enlarge(data: bytes, scale: int = NODE_SCALE) -> bytes:
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert("L")
+    out = io.BytesIO()
+    im.resize((im.width * scale, im.height * scale),
+              Image.Resampling.LANCZOS).save(out, "JPEG", quality=92)
+    return out.getvalue()
+
+
+def page_image(meta: dict, n: int) -> bytes:
+    """Скан страницы n документа, описанного в meta (url, dpi, page_ids)."""
+    base = meta["url"]
+    if NODE_URL.match(base):
+        return enlarge(get(f"{LIBRARIES[8]}/pages/{meta['page_ids'][n - 1]}"
+                           f"/zooms/{meta['zoom']}", base))
+    return get(f"{base}/page/{n}/image/{meta.get('dpi', 400)}", view_url(base))
+
+
 def page_count(base):
     return len(json.loads(get(f"{base}/page/sizes", f"{base}/view/")))
 
@@ -132,12 +173,11 @@ def ensure_page(ident: str, n: int) -> pathlib.Path:
     dst = doc_dir(ident) / "scans" / f"p{n:04d}.jpg"
     if dst.exists() and dst.stat().st_size > 1024:
         return dst
-    base, dpi = meta.get("url"), meta.get("dpi", 400)
-    if not base:
+    if not meta.get("url"):
         raise SystemExit(f"{ident}: в meta.json нет url, страницу не дотянуть")
     dst.parent.mkdir(parents=True, exist_ok=True)
     print(f"  страница {n} отсутствует — качаю заново…", file=sys.stderr)
-    dst.write_bytes(get(f"{base}/page/{n}/image/{dpi}", f"{base}/view/"))
+    dst.write_bytes(page_image(meta, n))
     return dst
 
 
@@ -155,14 +195,18 @@ def main():
     a = ap.parse_args()
 
     base = doc_base(a.base)
-    referer = f"{base}/view/"
     ident = doc_id(base)
-    total = page_count(base)
+    if NODE_URL.match(base):
+        node = node_info(get(base, base).decode("utf-8", "replace"))
+        total, a.dpi = len(node["page_ids"]), NODE_DPI
+    else:
+        node, total = {}, page_count(base)
     last = min(a.last or total, total)
 
     out = doc_dir(ident) / "scans"
     out.mkdir(parents=True, exist_ok=True)
-    save_meta(ident, url=base, title=fetch_title(base), pages=total, dpi=a.dpi)
+    meta = {"url": base, "dpi": a.dpi, **node}
+    save_meta(ident, title=fetch_title(base), pages=total, **meta)
 
     wanted = parse_pages(a.pages) if a.pages else range(a.first, last + 1)
     print(f"{ident}: страниц {total}; качаем {len(list(wanted))} шт. @ {a.dpi} dpi")
@@ -183,7 +227,7 @@ def main():
         nonlocal done
         dst = out / f"p{n:04d}.jpg"
         try:
-            data = get(f"{base}/page/{n}/image/{a.dpi}", referer)
+            data = page_image(meta, n)
         except (OSError, http.client.HTTPException) as e:
             # Одна безнадёжная страница не должна ронять прогон на сотни
             # страниц: запоминаем и идём дальше, добрать можно повтором.

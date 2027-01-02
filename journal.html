@@ -4205,7 +4205,7 @@ window.journalNils = (key, rows) => {
     li.id = id;
     if (url) {
       const a = document.createElement('a');
-      a.href = url + '/view/';
+      a.href = url.includes('/nodes/') ? url : url + '/view/';
       a.target = '_blank';
       a.textContent = title;
       li.append(a);

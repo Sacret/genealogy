@@ -30,8 +30,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-from docstore import (LIBRARIES, ROOT, UA, latest_verdicts, library_of,
-                      load_meta, meta_year, write_atomic)
+from docstore import (LIBRARIES, ROOT, UA, base_of, latest_verdicts, library_of,
+                      load_meta, meta_year, view_url, write_atomic)
 
 CATALOG = ROOT / "catalog.jsonl"
 DOCUMENTS = ROOT / "documents.json"
@@ -871,7 +871,7 @@ def build(catalog: dict) -> dict:
     """
     out = {
         "источник": f"{LIBRARY}/ (ДГПБ, Vivaldi); номера в девять цифр — "
-                    f"{LIBRARIES[9]}/ (РНБ)",
+                    f"{LIBRARIES[9]}/ (РНБ), в восемь — {LIBRARIES[8]}/",
         "диапазон": {},
         "собрано": datetime.now().date().isoformat(),
         "просмотрены": [],
@@ -889,8 +889,9 @@ def build(catalog: dict) -> dict:
                 {"id": ident, "причина": cached.get("reason")})
             continue
 
-        rec = {"id": ident, "url": f"{library_of(ident)}/{ident}/view/",
-               "title": title}
+        rec = {"id": ident, "url": view_url(base_of(ident)), "title": title}
+        if cached.get("примечание"):
+            rec["примечание"] = cached["примечание"]
         # У скачанного тома год мог быть проставлен руками в meta.json —
         # заголовки вроде «Новочеркасск: справочная книжка» о нём молчат,
         # и без этого документ выпадал бы из хронологии и здесь, и в журнале.
@@ -992,7 +993,7 @@ def build(catalog: dict) -> dict:
     for (p, w), nums in sorted(nums_by_prefix.items()):
         segments = [f"{ident_of(lo, p, w)} — {ident_of(hi, p, w)}"
                     for lo, hi in runs(nums)]
-        key = p if w == 7 else f"{p}_рнб"
+        key = p + {7: "", 8: "_historyrussia", 9: "_рнб"}[w]
         diapazon[key] = segments[0] if len(segments) == 1 else segments
     out["диапазон"] = diapazon
     # Номера могли опрашиваться отрезками, так что границы ещё не значат,

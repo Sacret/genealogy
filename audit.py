@@ -138,7 +138,7 @@ def validate_meta(meta, ident):
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
             errors.append(f"{field} должен быть положительным целым числом")
     url = meta.get("url")
-    if isinstance(url, str) and url.rstrip("/").rsplit("/", 1)[-1] != ident:
+    if isinstance(url, str) and docstore.doc_id(url) != ident:
         errors.append(f"URL не соответствует идентификатору {ident}")
     if "год" in meta and (not isinstance(meta["год"], int)
                            or not 1600 <= meta["год"] <= 2100):

@@ -77,12 +77,23 @@ def doc_base(base_url: str) -> str:
     С «/view» на конце документ звался бы «view», а запросы уходили бы в
     /bv0000410/view/page/sizes — сервер отвечает на это 500.
     """
+    m = NODE_URL.match(base_url)
+    if m:
+        # Хвост «-166-1915» сайт приписывает для красоты, открывает и без него.
+        return f"{LIBRARIES[8]}/ru/nodes/{int(m.group(1))}"
     u = base_url.rstrip("/")
     return u[:-len("/view")] if u.endswith("/view") else u
 
 
 def doc_id(base_url: str) -> str:
-    """Идентификатор документа — последний сегмент URL: bv0000407."""
+    """Идентификатор документа — последний сегмент URL: bv0000407.
+
+    У historyrussia.org в адресе голый номер узла, и идентификатор
+    собирается из него: /ru/nodes/71706 → pn00071706.
+    """
+    m = NODE_URL.match(base_url)
+    if m:
+        return f"pn{int(m.group(1)):08d}"
     return doc_base(base_url).rsplit("/", 1)[-1]
 
 
@@ -95,18 +106,53 @@ def doc_id(base_url: str) -> str:
 # ссылка на него в вердикте соседнего дела не стала бы ссылкой.
 PREFIXES = ("bv", "ot", "pn", "bx", "by", "pm", "br", "bc")
 
-# Библиотек две, и различает их длина номера: ДГПБ нумерует семью
-# цифрами, РНБ — девятью. Из РНБ взят «Вольный Дон» (pn000170045 —
+# Библиотек три, и различает их длина номера: ДГПБ нумерует семью
+# цифрами, РНБ — девятью, а восемь — это «Газеты периода Первой мировой
+# и Гражданской войн» (newspapers.historyrussia.org): номер узла на сайте,
+# дополненный нулями слева, pn00071706 — это /ru/nodes/71706. Там лежат
+# номера «Ведомостей» 1915 и 1917 годов, которых в ДГПБ нет.
+# РНБ: Из РНБ взят «Вольный Дон» (pn000170045 —
 # pn000170089, ноябрь — декабрь 1917): так «Ведомости» назывались после
 # переименования, и в донской библиотеке этих месяцев нет. Девять цифр
 # стоят в выражении первыми, иначе от pn000170045 откусывалось бы семь.
-LIBRARIES = {7: "https://vivaldi.dspl.ru", 9: "https://vivaldi.nlr.ru"}
-DOC_ID = re.compile(r"(?:%s)(?:\d{9}|\d{7})" % "|".join(PREFIXES))
+LIBRARIES = {7: "https://vivaldi.dspl.ru", 9: "https://vivaldi.nlr.ru",
+             8: "https://newspapers.historyrussia.org"}
+DOC_ID = re.compile(r"(?:%s)(?:\d{9}|\d{8}|\d{7})" % "|".join(PREFIXES))
+NODE_URL = re.compile(
+    r"https?://newspapers\.historyrussia\.org/(?:ru/)?nodes/(\d+)")
 
 
 def library_of(ident: str) -> str:
     """Адрес библиотеки, в которой лежит документ: по длине номера."""
     return LIBRARIES[len(ident) - 2]
+
+
+def base_of(ident: str) -> str:
+    """Адрес документа без хвоста вьюера — то, что лежит в meta.json."""
+    site = library_of(ident)
+    if len(ident) - 2 == 8:
+        return f"{site}/ru/nodes/{int(ident[2:])}"
+    return f"{site}/{ident}"
+
+
+def view_url(base_url: str) -> str:
+    """Адрес, по которому документ открывают глазами."""
+    return base_url if NODE_URL.match(base_url) else f"{base_url}/view/"
+
+
+def page_url(meta: dict, page) -> str:
+    """Ссылка на страницу документа.
+
+    Вьюер historyrussia.org номера страницы в адресе не понимает, поэтому
+    там ссылка ведёт прямо на скан полосы; нет её номера — на выпуск.
+    """
+    base = meta.get("url", "")
+    if not NODE_URL.match(base):
+        return f"{base}/view/?#page={page}"
+    ids = meta.get("page_ids") or []
+    if str(page).isdigit() and 1 <= int(page) <= len(ids):
+        return f"{LIBRARIES[8]}/pages/{ids[int(page) - 1]}/zooms/{meta['zoom']}"
+    return base
 
 
 # Тома лежат не в корне, а в vol/<префикс>/<сотня>/: pn0024268 —
@@ -132,7 +178,19 @@ def fetch_title(base_url: str) -> str:
 
     Берём data-title у <app-root>: там чистое название, тогда как в
     <title> ещё приклеены имя библиотеки и слово Vivaldi.
+
+    historyrussia.org подписывает выпуск «9 / 1915», без газеты и даты, и
+    заголовок берётся из каталога, куда он записан по самому скану.
     """
+    if NODE_URL.match(base_url):
+        ident = doc_id(base_url)
+        for line in (ROOT / "catalog.jsonl").read_text(
+                encoding="utf-8").splitlines():
+            rec = json.loads(line) if ident in line else {}
+            if rec.get("id") == ident and rec.get("title"):
+                return rec["title"]
+        raise SystemExit(f"{ident}: нет заголовка в catalog.jsonl — на сайте "
+                         "нет даты выпуска, допишите её по скану")
     req = urllib.request.Request(f"{base_url.rstrip('/')}/view/",
                                  headers={"User-Agent": UA})
     # Вьюер в медленные дни отвечает те же 50-60 с, что и лист (21 ноября

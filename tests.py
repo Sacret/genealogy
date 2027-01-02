@@ -571,7 +571,10 @@ def vedomosti_suite():
     # девятизначный номер и сокращённый месяц («1 нояб.»). Ряд один,
     # и дыра между апрелем и ноябрём — пропуск в этом ряду.
     from catalog import build
-    from docstore import DOC_ID, library_of
+    from docstore import (DOC_ID, base_of, doc_base, doc_id, library_of,
+                          page_url, view_url)
+    from fetch import node_info
+    NODE = "https://newspapers.historyrussia.org/ru/nodes/71720"
     cat = {
         "pn0000001": {"title": "Донские областные ведомости: 1917, № 74 (2 апреля)"},
         "pn000000002": {"title": "Вольный Дон. 1917, № 171 (1 нояб.)"},
@@ -590,6 +593,27 @@ def vedomosti_suite():
          and library_of("pn0010168") == "https://vivaldi.dspl.ru"),
         ("номер РНБ не обрезается до семи цифр",
          DOC_ID.findall("pn000170045, pn0010168") == ["pn000170045", "pn0010168"]),
+        ("восемь цифр — historyrussia.org",
+         DOC_ID.findall("pn00071720, pn000170045, pn0010168")
+         == ["pn00071720", "pn000170045", "pn0010168"]
+         and base_of("pn00071720") == NODE),
+        ("адрес узла узнаётся и с хвостом, и без",
+         {doc_id(NODE), doc_id(NODE + "-166-1915")} == {"pn00071720"}
+         and doc_base(NODE + "-166-1915") == NODE),
+        ("ссылка на полосу — на её скан, на выпуск — без /view/",
+         view_url(NODE) == NODE
+         and page_url({"url": NODE, "page_ids": [5, 6], "zoom": 8}, "2")
+         == "https://newspapers.historyrussia.org/pages/6/zooms/8"
+         and page_url({"url": NODE}, "2") == NODE),
+        ("ссылки ДГПБ прежние",
+         page_url({"url": "https://vivaldi.dspl.ru/pn0010069"}, "3")
+         == "https://vivaldi.dspl.ru/pn0010069/view/?#page=3"
+         and view_url(base_of("pn0010069"))
+         == "https://vivaldi.dspl.ru/pn0010069/view/"),
+        ("страницы узла читаются из initDocview",
+         node_info('<script>initDocview({"zooms":[82,164,1966],"pages":'
+                   '[{"id":17702,"w":1},{"id":17703,"w":1}]});</script>')
+         == {"page_ids": [17702, 17703], "zoom": 2}),
         ("ряд РНБ — отдельный диапазон",
          built["диапазон"].get("pn_рнб") == "pn000000002 — pn000000003"),
         ("ссылка ведёт в РНБ", any(r["url"].startswith("https://vivaldi.nlr.ru/")

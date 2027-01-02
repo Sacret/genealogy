@@ -672,7 +672,7 @@ window.journalNils = (key, rows) => {
     li.id = id;
     if (url) {
       const a = document.createElement('a');
-      a.href = url + '/view/';
+      a.href = url.includes('/nodes/') ? url : url + '/view/';
       a.target = '_blank';
       a.textContent = title;
       li.append(a);
@@ -1953,7 +1953,7 @@ def nil_item(ident, d) -> str:
     наравне с остальными.
     """
     ident, title, url, bits, tags = nil_record(ident, d)
-    name = (f"<a href='{e(url)}/view/' target=_blank>{e(title)}</a>"
+    name = (f"<a href='{e(docstore.view_url(url))}' target=_blank>{e(title)}</a>"
             if url else e(title))
     marks = "".join(f"<span hidden data-f='{e(f.lower())}' data-s='{s}'></span>"
                     for f, s in tags)
@@ -2135,7 +2135,8 @@ def build(docs) -> tuple:
         if d.get("year"):
             bits.insert(0, f"<b>{d['year']}</b>")
         if url:
-            bits.append(f"<a href='{e(url)}/view/' target=_blank>{e(url)}</a>")
+            bits.append(f"<a href='{e(docstore.view_url(url))}' "
+                        f"target=_blank>{e(url)}</a>")
         if meta.get("pages"):
             bits.append(f"{meta['pages']} стр.")
         if meta.get("dpi"):
@@ -2204,7 +2205,7 @@ def build(docs) -> tuple:
             for p in pages:
                 cl = (" class=hit" if p in kin else
                       " class=maybe" if p in confirmed else "")
-                links.append(f"<a{cl} href='{e(url)}/view/?#page={e(p)}' "
+                links.append(f"<a{cl} href='{e(docstore.page_url(meta, p))}' "
                              f"target=_blank>{e(p)}</a>")
             # Название и номер дела фильтр берёт из заголовка карточки,
             # а не из строки: повторённые в каждой строке, они весили
